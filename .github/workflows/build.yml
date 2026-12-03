@@ -1,4 +1,4 @@
-name: Build APK From Any Zip
+name: Build Complete PO AutoPilot APK
 
 on:
   push:
@@ -13,15 +13,21 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Extract uploaded ZIP and arrange project
-        run: |
-          mkdir -p _extracted
-          ZIP_FILE=$(find . -maxdepth 3 -name "*.zip" | head -n 1)
-          echo "Found ZIP: $ZIP_FILE"
-          unzip -o "$ZIP_FILE" -d _extracted
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          java-version: '17'
+          distribution: 'temurin'
 
-          mkdir -p app/src/main/java/com/example/app
-          mkdir -p app/src/main/assets
+      - name: Prepare Project From ZIP and Build APK
+        run: |
+          set -e
+          mkdir -p _extracted app/src/main/java/com/example/app app/src/main/assets
+
+          ZIP_FILE=$(find . -maxdepth 3 -name "*.zip" | head -n 1)
+          if [ -n "$ZIP_FILE" ]; then
+            unzip -o "$ZIP_FILE" -d _extracted
+          fi
 
           find _extracted -type f | while read f; do
             base=$(basename "$f")
@@ -29,42 +35,137 @@ jobs:
               "analyzer.html") cp "$f" app/src/main/assets/analyzer.html ;;
               "MainActivity.java") cp "$f" app/src/main/java/com/example/app/MainActivity.java ;;
               "AndroidManifest.xml") cp "$f" app/src/main/AndroidManifest.xml ;;
-              "app_build.gradle"|"build.gradle")
-                if [[ "$f" == *"/app/"* ]] || [[ "$base" == "app_build.gradle" ]]; then
-                  cp "$f" app/build.gradle
-                else
-                  cp "$f" build.gradle
-                fi
-                ;;
+              "app_build.gradle") cp "$f" app/build.gradle ;;
               "root_build.gradle") cp "$f" build.gradle ;;
               "settings.gradle") cp "$f" settings.gradle ;;
               "gradle.properties") cp "$f" gradle.properties ;;
             esac
           done
 
-          if [ ! -f build.gradle ]; then
-            printf "plugins {\n    id 'com.android.application' version '8.5.0' apply false\n}\n" > build.gradle
-          fi
           if [ ! -f settings.gradle ]; then
-            printf "rootProject.name = \"PODualEngineAutoPilot\"\ninclude ':app'\n" > settings.gradle
+            printf 'rootProject.name = "PODualEngineAutoPilot"\ninclude '\''app'\''\n' > settings.gradle
           fi
+
           if [ ! -f gradle.properties ]; then
-            printf "org.gradle.jvmargs=-Xmx2048m\nandroid.useAndroidX=true\n" > gradle.properties
+            printf 'org.gradle.jvmargs=-Xmx2048m\nandroid.useAndroidX=true\n' > gradle.properties
           fi
 
-      - name: Set up JDK 17
-        uses: actions/setup-java@v5
-        with:
-          java-version: '17'
-          distribution: 'temurin'
+          if [ ! -f build.gradle ]; then
+            printf 'plugins {\n    id '\''com.android.application'\'' version '\''8.5.0'\'' apply false\n}\n' > build.gradle
+          fi
 
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.7'
+          if [ ! -f app/build.gradle ]; then
+            cat << 'EOF' > app/build.gradle
+          plugins {
+              id 'com.android.application'
+          }
 
-      - name: Build Debug APK
-        run: gradle assembleDebug --stacktrace
+          android {
+              namespace 'com.example.app'
+              compileSdk 34
+
+              defaultConfig {
+                  applicationId "com.example.app"
+                  minSdk 24
+                  targetSdk 34
+                  versionCode 4
+                  versionName "4.0"
+              }
+
+              buildTypes {
+                  release {
+                      minifyEnabled false
+                  }
+              }
+
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+          }
+
+          dependencies {
+              implementation 'androidx.appcompat:appcompat:1.7.0'
+          }
+          EOF
+          fi
+
+          if [ ! -f app/src/main/AndroidManifest.xml ]; then
+            cat << 'EOF' > app/src/main/AndroidManifest.xml
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET" />
+              <application
+                  android:label="PO AutoPilot Engine"
+                  android:usesCleartextTraffic="true">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+          fi
+
+          if [ ! -f app/src/main/java/com/example/app/MainActivity.java ]; then
+            cat << 'EOF' > app/src/main/java/com/example/app/MainActivity.java
+          package com.example.app;
+
+          import android.content.Intent;
+          import android.net.Uri;
+          import android.os.Bundle;
+          import android.webkit.JavascriptInterface;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+          import androidx.appcompat.app.AppCompatActivity;
+
+          public class MainActivity extends AppCompatActivity {
+              private WebView webView;
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  webView = new WebView(this);
+                  setContentView(webView);
+
+                  WebSettings settings = webView.getSettings();
+                  settings.setJavaScriptEnabled(true);
+                  settings.setDomStorageEnabled(true);
+                  settings.setAllowFileAccess(true);
+                  settings.setMediaPlaybackRequiresUserGesture(false);
+
+                  webView.setWebViewClient(new WebViewClient());
+                  webView.addJavascriptInterface(new AndroidBridge(), "AndroidBridge");
+                  webView.loadUrl("file:///android_asset/analyzer.html");
+              }
+
+              public class AndroidBridge {
+                  @JavascriptInterface
+                  public void openPocketOptionDemo(String url) {
+                      Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                      intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                      startActivity(intent);
+                  }
+
+                  @JavascriptInterface
+                  public void triggerDemoOrder(String side) {
+                  }
+              }
+          }
+          EOF
+          fi
+
+          if [ -n "$ANDROID_HOME" ] && [ -d "$ANDROID_HOME/cmdline-tools" ]; then
+            yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          fi
+
+          curl -sSL https://services.gradle.org/distributions/gradle-8.7-bin.zip -o gradle.zip
+          unzip -qo gradle.zip -d /opt/gradle
+          /opt/gradle/gradle-8.7/bin/gradle assembleDebug --no-daemon --stacktrace
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
