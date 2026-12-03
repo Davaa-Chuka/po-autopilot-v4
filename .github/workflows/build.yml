@@ -1,0 +1,73 @@
+name: Build APK From Any Zip
+
+on:
+  push:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract uploaded ZIP and arrange project
+        run: |
+          mkdir -p _extracted
+          ZIP_FILE=$(find . -maxdepth 3 -name "*.zip" | head -n 1)
+          echo "Found ZIP: $ZIP_FILE"
+          unzip -o "$ZIP_FILE" -d _extracted
+
+          mkdir -p app/src/main/java/com/example/app
+          mkdir -p app/src/main/assets
+
+          find _extracted -type f | while read f; do
+            base=$(basename "$f")
+            case "$base" in
+              "analyzer.html") cp "$f" app/src/main/assets/analyzer.html ;;
+              "MainActivity.java") cp "$f" app/src/main/java/com/example/app/MainActivity.java ;;
+              "AndroidManifest.xml") cp "$f" app/src/main/AndroidManifest.xml ;;
+              "app_build.gradle"|"build.gradle")
+                if [[ "$f" == *"/app/"* ]] || [[ "$base" == "app_build.gradle" ]]; then
+                  cp "$f" app/build.gradle
+                else
+                  cp "$f" build.gradle
+                fi
+                ;;
+              "root_build.gradle") cp "$f" build.gradle ;;
+              "settings.gradle") cp "$f" settings.gradle ;;
+              "gradle.properties") cp "$f" gradle.properties ;;
+            esac
+          done
+
+          if [ ! -f build.gradle ]; then
+            printf "plugins {\n    id 'com.android.application' version '8.5.0' apply false\n}\n" > build.gradle
+          fi
+          if [ ! -f settings.gradle ]; then
+            printf "rootProject.name = \"PODualEngineAutoPilot\"\ninclude ':app'\n" > settings.gradle
+          fi
+          if [ ! -f gradle.properties ]; then
+            printf "org.gradle.jvmargs=-Xmx2048m\nandroid.useAndroidX=true\n" > gradle.properties
+          fi
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Build Debug APK
+        run: gradle assembleDebug --stacktrace
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-debug
+          path: app/build/outputs/apk/debug/*.apk
