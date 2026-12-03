@@ -37,22 +37,38 @@ jobs:
               "AndroidManifest.xml") cp "$f" app/src/main/AndroidManifest.xml ;;
               "app_build.gradle") cp "$f" app/build.gradle ;;
               "root_build.gradle") cp "$f" build.gradle ;;
-              "settings.gradle") cp "$f" settings.gradle ;;
               "gradle.properties") cp "$f" gradle.properties ;;
             esac
           done
 
-          if [ ! -f settings.gradle ]; then
-            printf 'rootProject.name = "PODualEngineAutoPilot"\ninclude '\''app'\''\n' > settings.gradle
-          fi
+          cat << 'EOF' > settings.gradle
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.PREFER_SETTINGS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "PODualEngineAutoPilot"
+          include ':app'
+          EOF
 
           if [ ! -f gradle.properties ]; then
             printf 'org.gradle.jvmargs=-Xmx2048m\nandroid.useAndroidX=true\n' > gradle.properties
           fi
 
-          if [ ! -f build.gradle ]; then
-            printf 'plugins {\n    id '\''com.android.application'\'' version '\''8.5.0'\'' apply false\n}\n' > build.gradle
-          fi
+          cat << 'EOF' > build.gradle
+          plugins {
+              id 'com.android.application' version '8.5.0' apply false
+          }
+          EOF
 
           if [ ! -f app/build.gradle ]; then
             cat << 'EOF' > app/build.gradle
